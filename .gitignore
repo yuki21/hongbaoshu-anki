@@ -1,0 +1,10 @@
+# Large source PDF and generated Anki packages (uploaded to GitHub Releases)
+*.pdf
+*.apkg
+
+# Python & local cache
+.venv/
+.cache/
+__pycache__/
+*.pyc
+.DS_Store
