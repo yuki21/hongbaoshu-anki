@@ -86,12 +86,15 @@ def split_compact_entries(col_items: list[dict[str, Any]]) -> list[list[dict[str
             continue
 
         is_flush_left = ln["x0"] <= base_x + 0.032
-        looks_like_head = bool(headword_start_re.match(txt)) and not txt[0].islower() is False
-        # Must start with English letter and either contain '[' / '［' or be a wrapped headword line (like salesman/...)
-        has_ipa_bracket = ("[" in txt or "［" in txt)
+        # Must start with English letter and contain any bracket ('[' or ']') or be a multi-variant slash headword
+        # Do NOT split wrapped IPA continuation line like "L'spauksmən /...] n. 发言人" onto a new entry
+        is_wrapped_ipa_line = bool(re.match(r"^(?:[\[\「']|L[\'ˈ,])", txt))
+        has_ipa_bracket = any(ch in txt for ch in ("[", "［", "「", "]", "］", "」"))
         is_multi_variant_head = "/" in txt and all(c.isalpha() or c in "/-() " for c in txt[:25])
 
-        if entries and is_flush_left and (has_ipa_bracket or is_multi_variant_head) and re.match(r"^[A-Za-z]", txt):
+        if entries and is_wrapped_ipa_line:
+            entries[-1].append(ln)
+        elif entries and is_flush_left and (has_ipa_bracket or is_multi_variant_head) and re.match(r"^[A-Za-z]", txt):
             entries.append([ln])
         elif not entries and re.match(r"^[A-Za-z]", txt):
             entries.append([ln])
@@ -103,27 +106,48 @@ def split_compact_entries(col_items: list[dict[str, Any]]) -> list[list[dict[str
 
 def parse_compact_entry(lines: list[dict[str, Any]], unit_name: str) -> dict[str, Any] | None:
     joined = join_wrapped_lines([ln["text"] for ln in lines])
+    joined = joined.replace("（", "(").replace("）", ")")
     joined = normalize_ocr_brackets_and_pos(joined)
 
-    # Extract word before '[' (or OCR 'L'/'「' for '[' when closing ']' is missing)
-    m_brk = re.search(r"[\[\「]([^\]\」]{1,90})[\]\」]", joined)
+    # 1. Standard [...] or OCR 'L'/'「' before IPA + closing ']'
+    m_brk = re.match(
+        r"^([A-Za-z][A-Za-z0-9\-\(\)/'\.\s]{0,48}?)\s*(?:[\[\「]|L(?=[,'\.\sˈa-zA-Z]))([^\]\」]{1,95})[\]\」](.*)$",
+        joined,
+    )
     if m_brk:
-        raw_word = joined[: m_brk.start()].strip()
-        ocr_ipa = m_brk.group(1).strip()
-        rest = joined[m_brk.end() :].strip()
+        raw_word = m_brk.group(1).strip()
+        ocr_ipa = m_brk.group(2).strip()
+        rest = m_brk.group(3).strip()
     else:
-        m_l = re.search(r"\s+L[\'ˈa-z]", joined)
-        m_pos = re.search(r"\b(?:adj|adv|conj|prep|pron|num|art|int|aux|vt|vi|n|v)\.", joined)
-        if m_l and (not m_pos or m_l.start() < m_pos.start()):
-            raw_word = joined[: m_l.start()].strip()
-            ocr_ipa = ""
-            rest = joined[m_pos.start() :].strip() if m_pos else ""
-        elif m_pos:
-            raw_word = joined[: m_pos.start()].strip()
-            ocr_ipa = ""
-            rest = joined[m_pos.start() :].strip()
+        # 2. Missing opening '[' with closing ']' (e.g. "because br'koz] core.因为")
+        m_close = re.match(r"^([A-Za-z][A-Za-z0-9\-\(\)/\.]{1,35}?)(?:\s+|(?=['ˈ]))([^\]\s][^\]\n]{1,50})\](.*)$", joined)
+        if m_close:
+            raw_word = m_close.group(1).strip()
+            ocr_ipa = m_close.group(2).strip()
+            rest = m_close.group(3).strip()
         else:
-            return None
+            m_l = re.search(r"\s+L[\'ˈa-z]", joined)
+            m_pos = re.search(r"\b(?:adj|adv|conj|prep|pron|num|art|int|aux|vt|vi|n|v)\.", joined)
+            if m_l and (not m_pos or m_l.start() < m_pos.start()):
+                raw_word = joined[: m_l.start()].strip()
+                ocr_ipa = ""
+                rest = joined[m_pos.start() :].strip() if m_pos else ""
+            elif m_pos:
+                raw_word = joined[: m_pos.start()].strip()
+                ocr_ipa = ""
+                rest = joined[m_pos.start() :].strip()
+            else:
+                return None
+
+    # Strip any lingering OCR IPA tail attached to raw_word when '[' was read as "'" or "L,"/"l,"
+    raw_word = re.sub(r"(?:\s+'|\s+[Ll],|(?<=\))')[^\]\u4e00-\u9fff]*$", "", raw_word).strip()
+
+    # Clean compact POS OCR quirks in rest
+    rest = re.sub(r"\bcore\.", "conj.", rest)
+    rest = re.sub(r"\bc\.(?=/n\.)", "v.", rest)
+    rest = re.sub(r"(?:^|(?<=[\s/／]))m\.", "n.", rest)
+    rest = re.sub(r"(?:^|(?<=[\s/／]))心\.", "v.", rest)
+    rest = normalize_ocr_brackets_and_pos(rest)
 
     word = clean_word_token(raw_word)
     if not word or not re.search(r"[A-Za-z]", word):
@@ -297,6 +321,14 @@ def build_final_vocab(raw_entries: list[dict[str, Any]], ipa_dict: dict[str, str
             }
 
         cleaned = cleaner.clean_entry(rec)
+        # Strip stray page-footer inspirational quote lines that leaked at top of a few entries
+        if cleaned["Meaning"]:
+            quote_re = re.compile(
+                r"(?:Human is the an The purpose of his life|There is only one word|Arrogance, jealousy and greed are three|To tolerate is painful but the fruit|"
+                r"（(?:Italy|Britain|USA|France|Germany|Russia|Greece|Spain)）.*(?:—|-)\s*[［\[])"
+            )
+            kept_segs = [seg for seg in cleaned["Meaning"].split("<br>") if seg and not quote_re.search(seg)]
+            cleaned["Meaning"] = "<br>".join(kept_segs)
         # Context-verified OCR headword fixes where visual 'f'/'d' collided with another word
         if cleaned["Unit"] == "必考词 Unit 4" and cleaned["Word"] == "tan" and "扇子" in cleaned["Meaning"]:
             cleaned["Word"] = "fan"

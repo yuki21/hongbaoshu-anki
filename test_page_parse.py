@@ -338,10 +338,16 @@ def clean_word_token(raw: str) -> str:
 
 
 def normalize_ocr_brackets_and_pos(text: str) -> str:
-    """Normalize fullwidth brackets and common POS OCR typos in header/tag text."""
+    """Normalize fullwidth brackets and common italic POS OCR typos in header/tag text."""
     text = text.replace("［", "[").replace("］", "]").replace("」", "]")
-    text = re.sub(r"\badi\.", "adj.", text)
-    text = re.sub(r"\b(adj|adv|conj|prep|pron|num|art|int|aux|vt|vi|n|v)、", r"\1.", text)
+    text = re.sub(r"\b(?:ot|ut|Ut|ct)\.", "vt.", text)
+    text = re.sub(r"\boi\.", "vi.", text)
+    text = re.sub(r"(?:(?<=^)|(?<=[\s❶❷❸❹\]】]))U\.", "v.", text)
+    text = re.sub(r"\b(?:ado|adu)(?:\.|,|、)", "adv.", text)
+    text = re.sub(r"\b(?:adi\.|adi,|ad、|ad，)", "adj.", text)
+    text = re.sub(r"(?:(?<=^)|(?<=[\s❶❷❸❹\]】]))0\.", "v.", text)
+    text = re.sub(r"(?:(?<=^)|(?<=[\s❶❷❸❹\]】]))几\.", "n.", text)
+    text = re.sub(r"\b(adj|adv|conj|prep|pron|num|art|int|aux|vt|vi|n|v)[、,]", r"\1.", text)
     return text
 
 
@@ -386,6 +392,11 @@ def parse_header_line(line: dict[str, Any]) -> tuple[str, str, str, str]:
     else:
         pos_search_zone = right_text
 
+    pos_search_zone = re.sub(
+        r"\b(adj|adv|conj|prep|pron|num|art|int|aux|vt|vi|n|v)(?=\s*$|\s*[\u4e00-\u9fff/])",
+        r"\1.",
+        pos_search_zone,
+    )
     pos_found: list[str] = []
     last_pos_end = 0
     for m_pos in re.finditer(r"(?:adj|adv|conj|prep|pron|num|art|int|aux|vt|vi|n|v)\.", pos_search_zone):
@@ -594,11 +605,16 @@ def parse_entry_body(
         if tag == "助记":
             mnemonic_parts.append(joined)
         elif tag == "词性":
-            cleaned_pos_line = normalize_ocr_brackets_and_pos(joined)
+            cleaned_pos_line = joined.replace("［", "[").replace("］", "]").replace("」", "]")
             cleaned_pos_line = (
                 cleaned_pos_line.replace("①", "❶").replace("②", "❷").replace("③", "❸").replace("④", "❹")
             )
+            cleaned_pos_line = re.sub(r"^(?:[01UO])\.?(?=\s*[a-zA-Z\[几])", "❶ ", cleaned_pos_line)
             cleaned_pos_line = re.sub(r"([❶❷❸❹])(?=\S)", r"\1 ", cleaned_pos_line)
+            cleaned_pos_line = normalize_ocr_brackets_and_pos(cleaned_pos_line)
+            cleaned_pos_line = re.sub(
+                r"\b(adj|adv|conj|prep|pron|num|art|int|aux|vt|vi|n|v)$", r"\1.", cleaned_pos_line.strip()
+            )
             # Replace garbled OCR IPA inside 【词性】❶ [...] with clean dictionary IPA if matched
             m_pos_ipa = re.search(r"[\[\(L]\s*[^\[\]]+?\s*[\]\)]", cleaned_pos_line)
             if m_pos_ipa and dict_ipas:

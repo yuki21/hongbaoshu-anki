@@ -59,6 +59,27 @@ EXACT_ENGLISH_FIXES = {
     "alwcays": "always",
     "enironment": "environment",
     "enoironment": "environment",
+    "betuveen": "between",
+    "hinow": "know",
+    "doesni": "doesn't",
+    "didni": "didn't",
+    "guichly": "quickly",
+    "dountoun": "downtown",
+    "ofthe": "of the",
+    "wocas": "was",
+    "hinoched": "knocked",
+    "hnonledge": "knowledge",
+    "zoill": "will",
+    "woorh": "work",
+    "unhnoun": "unknown",
+    "anvay": "away",
+    "honife": "knife",
+    "woalhing": "walking",
+    "Shahespear": "Shakespeare",
+    "Cerman": "German",
+    "loohed": "looked",
+    "bach": "back",
+    "stich": "stick",
 }
 
 EXACT_HEADWORD_FIXES = {
@@ -212,6 +233,11 @@ EXACT_HEADWORD_FIXES = {
     "iover": "lover",
     "discourse v": "discourse",
     "progress u": "progress",
+    "dise": "disc",
+    "arch(a)oology": "arch(a)eology",
+    "iandlady": "landlady",
+    "hiberty": "liberty",
+    "iiteracy": "literacy",
 }
 
 # OCR character-level substitutions (applied 1 edit at a time against dictionary)
